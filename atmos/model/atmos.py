@@ -42,6 +42,9 @@ class AtmosProtenix(Protenix):
         self.model_max_track_length = configs.model_max_track_length
         self.overlap_structure_num = configs.overlap_structure_num
         self.destination_enable = dyna_configs["destination_enable"]
+        self.default_temperature = float(
+            configs.model.dyna_ssm.get("default_temperature", 320.0)
+        )
         self._freeze_unused_modules()
         if self.freeze_pairformer:
             self._freeze_static_conditioning_modules()
@@ -50,12 +53,10 @@ class AtmosProtenix(Protenix):
     def _freeze_module(module: torch.nn.Module) -> None:
         for param in module.parameters():
             param.requires_grad_(False)
+        module.eval()
 
-    def _freeze_unused_modules(self) -> None:
-        self._freeze_module(self.confidence_head)
-
-    def _freeze_static_conditioning_modules(self) -> None:
-        for module in (
+    def _static_conditioning_modules(self) -> tuple[torch.nn.Module, ...]:
+        return (
             self.input_embedder,
             self.relative_position_encoding,
             self.template_embedder,
@@ -70,8 +71,22 @@ class AtmosProtenix(Protenix):
             self.linear_no_bias_z_cycle,
             self.layernorm_s,
             self.linear_no_bias_s,
-        ):
+        )
+
+    def _freeze_unused_modules(self) -> None:
+        self._freeze_module(self.confidence_head)
+
+    def _freeze_static_conditioning_modules(self) -> None:
+        for module in self._static_conditioning_modules():
             self._freeze_module(module)
+
+    def train(self, mode: bool = True) -> "AtmosProtenix":
+        super().train(mode)
+        self.confidence_head.eval()
+        if self.freeze_pairformer:
+            for module in self._static_conditioning_modules():
+                module.eval()
+        return self
 
     def _get_dyna_config(self, configs: Any) -> dict[str, Any]:
         dyna_ssm = configs.model.dyna_ssm
@@ -126,7 +141,10 @@ class AtmosProtenix(Protenix):
                     # Sidestep AMP bug (PyTorch issue #65766)
                     torch.clear_autocast_cache()
                 z = z_init + self.linear_no_bias_z_cycle(self.layernorm_z_cycle(z))
-                if self.template_embedder.n_blocks > 0:
+                if (
+                    self.template_embedder.n_blocks > 0
+                    and "template_aatype" in input_feature_dict
+                ):
                     z = z + self.template_embedder(
                         input_feature_dict,
                         z,
@@ -209,7 +227,7 @@ class AtmosProtenix(Protenix):
     def get_dynamic_temperature(
         self, intervals: torch.Tensor, dtype: torch.dtype
     ) -> torch.Tensor:
-        return 320 * torch.ones(
+        return self.default_temperature * torch.ones(
             intervals.shape[:-1], device=intervals.device, dtype=dtype
         )
 

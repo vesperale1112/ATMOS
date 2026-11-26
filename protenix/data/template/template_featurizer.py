@@ -249,22 +249,6 @@ class TemplateFeaturizer:
         obsolete_pdbs_path: str = "",
         **kwargs,
     ) -> None:
-        # Validate inputs
-        assert len(prot_template_raw_paths) == len(
-            prot_seq_or_filename_to_templatedir_jsons
-        ), "Mismatch between raw paths and JSON mapping files."
-        assert len(kalign_binary_path) > 0, "kalign_binary_path must be provided."
-        assert len(release_dates_path) > 0, "release_dates_path must be provided."
-        assert len(obsolete_pdbs_path) > 0, "obsolete_pdbs_path must be provided."
-        assert len(prot_template_raw_paths) == len(
-            prot_indexing_methods
-        ), "Mismatch between raw paths and indexing methods."
-
-        # Currently, multiple source training strategy is not determined
-        assert (
-            len(prot_template_raw_paths) == 1
-        ), "Only single source template supported."
-
         if stage != "train":
             max_template_date = "2021-09-30"
         else:
@@ -279,29 +263,54 @@ class TemplateFeaturizer:
         self.enable_prot_template = enable_prot_template
         self.template_dropout_rate = template_dropout_rate
 
-        # Initialize source manager
-        mappings = {
-            i: load_json_cached(p)
-            for i, p in enumerate(prot_seq_or_filename_to_templatedir_jsons)
-        }
-        self.source_mgr = TemplateSourceManager(
-            raw_paths=prot_template_raw_paths,
-            indexing_methods=prot_indexing_methods,
-            mappings=mappings,
-            enabled=enable_prot_template,
-        )
+        if enable_prot_template:
+            # Validate inputs only when protein template retrieval is enabled.
+            assert len(prot_template_raw_paths) == len(
+                prot_seq_or_filename_to_templatedir_jsons
+            ), "Mismatch between raw paths and JSON mapping files."
+            assert len(kalign_binary_path) > 0, "kalign_binary_path must be provided."
+            assert len(release_dates_path) > 0, "release_dates_path must be provided."
+            assert len(obsolete_pdbs_path) > 0, "obsolete_pdbs_path must be provided."
+            assert len(prot_template_raw_paths) == len(
+                prot_indexing_methods
+            ), "Mismatch between raw paths and indexing methods."
 
-        # Initialize online featurizer
-        self.online_featurizer = TemplateHitFeaturizer(
-            mmcif_dir=prot_template_mmcif_dir,
-            template_cache_dir=prot_template_cache_dir,
-            max_hits=None if self.stage == "train" else 4,
-            kalign_binary_path=kalign_binary_path,
-            max_template_date=max_template_date,
-            release_dates_path=release_dates_path,
-            obsolete_pdbs_path=obsolete_pdbs_path,
-            _shuffle_top_k_prefiltered=20 if self.stage == "train" else None,
-        )
+            # Currently, multiple source training strategy is not determined
+            assert (
+                len(prot_template_raw_paths) == 1
+            ), "Only single source template supported."
+
+            # Initialize source manager
+            mappings = {
+                i: load_json_cached(p)
+                for i, p in enumerate(prot_seq_or_filename_to_templatedir_jsons)
+            }
+            self.source_mgr = TemplateSourceManager(
+                raw_paths=prot_template_raw_paths,
+                indexing_methods=prot_indexing_methods,
+                mappings=mappings,
+                enabled=True,
+            )
+
+            # Initialize online featurizer
+            self.online_featurizer = TemplateHitFeaturizer(
+                mmcif_dir=prot_template_mmcif_dir,
+                template_cache_dir=prot_template_cache_dir,
+                max_hits=None if self.stage == "train" else 4,
+                kalign_binary_path=kalign_binary_path,
+                max_template_date=max_template_date,
+                release_dates_path=release_dates_path,
+                obsolete_pdbs_path=obsolete_pdbs_path,
+                _shuffle_top_k_prefiltered=20 if self.stage == "train" else None,
+            )
+        else:
+            self.source_mgr = TemplateSourceManager(
+                raw_paths=prot_template_raw_paths,
+                indexing_methods=prot_indexing_methods,
+                mappings={},
+                enabled=False,
+            )
+            self.online_featurizer = None
 
         self._last_profile: Dict[str, Any] = {
             "elapsed_seconds": 0.0,
@@ -607,6 +616,12 @@ class Templates:
         for i in range(num_templates):
             aatype = self.aatype[i]
             mask = self.atom_mask[i]
+            if not np.any(mask):
+                all_dgrams[i] = 0.0
+                all_pb_masks[i] = 0.0
+                all_unit_vectors[i] = 0.0
+                all_bb_masks[i] = 0.0
+                continue
             pos = self.atom_positions[i] * mask[..., None]
 
             pb_pos, pb_mask = TemplateFeatures.pseudo_beta_fn(

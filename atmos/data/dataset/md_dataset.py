@@ -206,6 +206,39 @@ def get_subsequence_featurizer(
     )
 
 
+def extract_cropped_atom_indices(
+    full_atom_array: Any, cropped_atom_array: Any
+) -> np.ndarray:
+    """Recover exact full-array indices for every atom in ``cropped_atom_array``.
+
+    Uses the ``orig_atom_idx`` annotation attached before cropping when present,
+    falling back to an exact ``(ref_space_uid, atom_name)`` lookup otherwise.
+    """
+    if (
+        hasattr(cropped_atom_array, "get_annotation_categories")
+        and "orig_atom_idx" in cropped_atom_array.get_annotation_categories()
+    ):
+        return np.asarray(cropped_atom_array.orig_atom_idx, dtype=np.int64)
+
+    key_to_idx: dict[tuple[int, str], int] = {}
+    for idx, (uid, name) in enumerate(
+        zip(full_atom_array.ref_space_uid, full_atom_array.atom_name)
+    ):
+        key_to_idx[(int(uid), str(name))] = idx
+
+    indices = np.empty(len(cropped_atom_array), dtype=np.int64)
+    for out_idx, (uid, name) in enumerate(
+        zip(cropped_atom_array.ref_space_uid, cropped_atom_array.atom_name)
+    ):
+        key = (int(uid), str(name))
+        if key not in key_to_idx:
+            raise KeyError(
+                f"Cropped atom {key} not found in full bioassembly AtomArray."
+            )
+        indices[out_idx] = key_to_idx[key]
+    return indices
+
+
 class MDDataset(BaseSingleDataset):
     """
     Dataset class for MD data with an injectable subsequence sampler.
@@ -257,30 +290,74 @@ class MDDataset(BaseSingleDataset):
             bioassembly_dict_fpath,
         ) = self._get_bioassembly_data(idx=idx)
 
-        atom_array_stack = bioassembly_dict["atom_array_stack"]
-
-        prefix_batch_atom_array_list = []
-        prefix_batch_intervals = []
-        for _ in range(self.prefix_batch_size):
-            sampled_atom_array_list, _, intervals = self.random_subsequence(
-                atom_array_stack
-            )
-            prefix_batch_atom_array_list.append(
-                [deepcopy(atom_array) for atom_array in sampled_atom_array_list]
-            )
-            prefix_batch_intervals.append(
-                torch.as_tensor(intervals, dtype=torch.float32)
-            )
-
         if self.shuffle_mols or self.shuffle_sym_ids or self.reassign_continuous_chain_ids or self.use_reference_chains_only:
             raise NotImplementedError
 
-        sample_traj_i = random.randrange(len(prefix_batch_atom_array_list))
-        sample_pos_j = random.randrange(len(prefix_batch_atom_array_list[sample_traj_i]))
-        representative_atom_array = deepcopy(
-            prefix_batch_atom_array_list[sample_traj_i][sample_pos_j]
-        )
-        bioassembly_dict["atom_array"] = representative_atom_array
+        use_coords_stack = "coords_stack" in bioassembly_dict
+        if use_coords_stack:
+            coords_stack = np.asarray(bioassembly_dict["coords_stack"], dtype=np.float32)
+            coord_mask_stack = bioassembly_dict.get("coord_mask_stack", None)
+            if coord_mask_stack is not None:
+                coord_mask_stack = np.asarray(coord_mask_stack, dtype=bool)
+            n_frames = coords_stack.shape[0]
+            if coords_stack.ndim != 3 or n_frames == 0:
+                raise ValueError(
+                    f"Invalid coords_stack shape {coords_stack.shape} in {bioassembly_dict_fpath}"
+                )
+
+            frame_indices_all = list(range(n_frames))
+            prefix_batch_frame_indices = []
+            prefix_batch_intervals = []
+            for _ in range(self.prefix_batch_size):
+                sampled_frame_indices, _, intervals = self.random_subsequence(
+                    frame_indices_all
+                )
+                prefix_batch_frame_indices.append(sampled_frame_indices)
+                prefix_batch_intervals.append(
+                    torch.as_tensor(intervals, dtype=torch.float32)
+                )
+
+            sample_traj_i = random.randrange(len(prefix_batch_frame_indices))
+            sample_pos_j = random.randrange(
+                len(prefix_batch_frame_indices[sample_traj_i])
+            )
+            rep_frame_idx = prefix_batch_frame_indices[sample_traj_i][sample_pos_j]
+
+            representative_atom_array = deepcopy(bioassembly_dict["atom_array"])
+            representative_atom_array.coord = coords_stack[rep_frame_idx].copy()
+            if coord_mask_stack is not None:
+                representative_atom_array.set_annotation(
+                    "is_resolved", coord_mask_stack[rep_frame_idx].copy()
+                )
+            representative_atom_array.set_annotation(
+                "orig_atom_idx",
+                np.arange(len(representative_atom_array), dtype=np.int64),
+            )
+            bioassembly_dict["atom_array"] = representative_atom_array
+        else:
+            atom_array_stack = bioassembly_dict["atom_array_stack"]
+
+            prefix_batch_atom_array_list = []
+            prefix_batch_intervals = []
+            for _ in range(self.prefix_batch_size):
+                sampled_atom_array_list, _, intervals = self.random_subsequence(
+                    atom_array_stack
+                )
+                prefix_batch_atom_array_list.append(
+                    [deepcopy(atom_array) for atom_array in sampled_atom_array_list]
+                )
+                prefix_batch_intervals.append(
+                    torch.as_tensor(intervals, dtype=torch.float32)
+                )
+
+            sample_traj_i = random.randrange(len(prefix_batch_atom_array_list))
+            sample_pos_j = random.randrange(
+                len(prefix_batch_atom_array_list[sample_traj_i])
+            )
+            representative_atom_array = deepcopy(
+                prefix_batch_atom_array_list[sample_traj_i][sample_pos_j]
+            )
+            bioassembly_dict["atom_array"] = representative_atom_array
 
         max_entity_mol_id = bioassembly_dict["atom_array"].entity_mol_id.max()
 
@@ -297,6 +374,15 @@ class MDDataset(BaseSingleDataset):
             **self.cropping_configs,
         )
 
+        if use_coords_stack:
+            cropped_atom_indices = extract_cropped_atom_indices(
+                representative_atom_array, cropped_atom_array
+            )
+            if "orig_atom_idx" in cropped_atom_array.get_annotation_categories():
+                cropped_atom_array.del_annotation("orig_atom_idx")
+            if "orig_atom_idx" in representative_atom_array.get_annotation_categories():
+                representative_atom_array.del_annotation("orig_atom_idx")
+
         feat, label, label_full = self.get_feature_and_label(
             idx=idx,
             token_array=cropped_token_array,
@@ -308,27 +394,50 @@ class MDDataset(BaseSingleDataset):
             max_entity_mol_id=max_entity_mol_id,
         )
 
-        cropped_ref_space_uid = cropped_atom_array.ref_space_uid
         coordinate_list_batch = []
         coordinate_mask_list_batch = []
-        for sampled_atom_array_list in prefix_batch_atom_array_list:
-            coordinate_list = []
-            coordinate_mask_list = []
-            for atom_array in sampled_atom_array_list:
-                cropped_frame = atom_array[
-                    np.isin(atom_array.ref_space_uid, cropped_ref_space_uid)
-                ]
+        if use_coords_stack:
+            for sampled_frame_indices in prefix_batch_frame_indices:
+                frame_idx_arr = np.asarray(sampled_frame_indices, dtype=np.int64)
+                coords_sub = coords_stack[frame_idx_arr][:, cropped_atom_indices]
+                if coord_mask_stack is not None:
+                    masks_sub = coord_mask_stack[frame_idx_arr][
+                        :, cropped_atom_indices
+                    ].astype(np.float32)
+                else:
+                    masks_sub = np.any(coords_sub != 0, axis=-1).astype(np.float32)
+                coordinate_list_batch.append(
+                    [
+                        torch.from_numpy(coords_sub[k].copy())
+                        for k in range(len(sampled_frame_indices))
+                    ]
+                )
+                coordinate_mask_list_batch.append(
+                    [
+                        torch.from_numpy(masks_sub[k].copy()).contiguous()
+                        for k in range(len(sampled_frame_indices))
+                    ]
+                )
+        else:
+            cropped_ref_space_uid = cropped_atom_array.ref_space_uid
+            for sampled_atom_array_list in prefix_batch_atom_array_list:
+                coordinate_list = []
+                coordinate_mask_list = []
+                for atom_array in sampled_atom_array_list:
+                    cropped_frame = atom_array[
+                        np.isin(atom_array.ref_space_uid, cropped_ref_space_uid)
+                    ]
 
-                coordinate = torch.tensor(cropped_frame.coord, dtype=torch.float32)
-                coordinate_mask = torch.tensor(
-                    np.any(cropped_frame.coord != 0, axis=-1),
-                    dtype=torch.float32,
-                ).contiguous()
-                coordinate_list.append(coordinate)
-                coordinate_mask_list.append(coordinate_mask)
+                    coordinate = torch.tensor(cropped_frame.coord, dtype=torch.float32)
+                    coordinate_mask = torch.tensor(
+                        np.any(cropped_frame.coord != 0, axis=-1),
+                        dtype=torch.float32,
+                    ).contiguous()
+                    coordinate_list.append(coordinate)
+                    coordinate_mask_list.append(coordinate_mask)
 
-            coordinate_list_batch.append(coordinate_list)
-            coordinate_mask_list_batch.append(coordinate_mask_list)
+                coordinate_list_batch.append(coordinate_list)
+                coordinate_mask_list_batch.append(coordinate_mask_list)
 
         if self.subsequence_featurizer.w_destination:
             destinations = []

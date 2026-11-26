@@ -281,10 +281,10 @@ class BaseSingleDataset(Dataset):
         """
         if self.name:
             logger.info("-" * 10 + f" Dataset {self.name}" + "-" * 10)
-        col1 = df["mol_1_type"].astype(str)
-        col2 = df["mol_2_type"].astype(str).str.replace("nan", "intra", regex=False)
-        lo = np.where(col1.values <= col2.values, col1.values, col2.values)
-        hi = np.where(col1.values <= col2.values, col2.values, col1.values)
+        col1 = df["mol_1_type"].fillna("intra").astype(str).replace({"": "intra", "nan": "intra"}).to_numpy(dtype=str)
+        col2 = df["mol_2_type"].fillna("intra").astype(str).replace({"": "intra", "nan": "intra"}).to_numpy(dtype=str)
+        lo = np.where(col1 <= col2, col1, col2)
+        hi = np.where(col1 <= col2, col2, col1)
         df["mol_group_type"] = np.char.add(np.char.add(lo, "_"), hi)
 
         group_size_dict = dict(df["mol_group_type"].value_counts())

@@ -28,6 +28,17 @@ PROTENIX_ROOT_DIR = os.environ.get(
     "PROTENIX_ROOT_DIR", str(Path(__file__).resolve().parents[1] / "af3-dev")
 )
 
+
+def _resolve_ccd_file(primary_rel: str, fallback_rel: str) -> str:
+    """Resolve versioned CCD asset with fallback to unversioned Protenix layout."""
+    primary = os.path.join(PROTENIX_ROOT_DIR, primary_rel)
+    if os.path.exists(primary):
+        return primary
+    fallback = os.path.join(PROTENIX_ROOT_DIR, fallback_rel)
+    if os.path.exists(fallback):
+        return fallback
+    return primary
+
 default_test_configs = {
     "sampler_configs": {
         "sampler_type": "uniform",
@@ -232,6 +243,65 @@ default_mdcath_tempo_msa_template_configs = {
     "template": {
         "enable_prot_template": False,
     },
+}
+
+default_rna_msa_template_configs = {
+    "msa": {
+        "enable_prot_msa": False,
+        "enable_rna_msa": False,
+    },
+    "template": {
+        "enable_prot_template": False,
+    },
+}
+
+default_rna_dynamics_configs = {
+    "sampler_configs": {
+        "sampler_type": "uniform",
+    },
+    "cropping_configs": {
+        "method_weights": ListValue([1.0, 0.0, 0.0]),
+        "crop_size": GlobalConfigValue("train_crop_size"),
+    },
+    "limits": -1,
+    "lig_atom_rename": GlobalConfigValue("train_lig_atom_rename"),
+    "shuffle_mols": GlobalConfigValue("train_shuffle_mols"),
+    "shuffle_sym_ids": GlobalConfigValue("train_shuffle_sym_ids"),
+    "sample_subsequence_configs": {
+        "min_len": 2,
+        "max_len": 5,
+        "enable_non_equal_interval": False,
+        "interval_min": 1,
+        "interval_max": 1,
+        "w_destination": GlobalConfigValue("destination_enable"),
+    },
+    **deepcopy(default_rna_msa_template_configs),
+}
+
+default_rna_dynamics_test_configs = {
+    "sampler_configs": {
+        "sampler_type": "uniform",
+    },
+    "cropping_configs": {
+        "method_weights": [
+            1.0,  # ContiguousCropping
+            0.0,  # SpatialCropping
+            0.0,  # SpatialInterfaceCropping
+        ],
+        "crop_size": -1,
+    },
+    "lig_atom_rename": GlobalConfigValue("test_lig_atom_rename"),
+    "shuffle_mols": GlobalConfigValue("test_shuffle_mols"),
+    "shuffle_sym_ids": GlobalConfigValue("test_shuffle_sym_ids"),
+    "sample_subsequence_configs": {
+        "min_len": 2,
+        "max_len": 5,
+        "enable_non_equal_interval": False,
+        "interval_min": 1,
+        "interval_max": 1,
+        "w_destination": GlobalConfigValue("destination_enable"),
+    },
+    **deepcopy(default_rna_msa_template_configs),
 }
 
 data_configs = {
@@ -468,6 +538,58 @@ data_configs = {
         },
         "template": {"enable_prot_template": False},
     },
+    "rna_md_train": {
+        "base_info": {
+            "mmcif_dir": "",
+            "bioassembly_dict_dir": os.path.join(
+                ATMOS_ROOT_DIR, "rna_md/rna_md_train"
+            ),
+            "indices_fpath": os.path.join(
+                ATMOS_ROOT_DIR, "rna_md/rna_md_train.csv"
+            ),
+            "pdb_list": "",
+            "random_sample_if_failed": True,
+            "max_n_token": -1,
+            "use_reference_chains_only": False,
+            "exclusion": {
+                "mol_1_type": ListValue(["ions"]),
+                "mol_2_type": ListValue(["ions"]),
+            },
+        },
+        **deepcopy(default_rna_dynamics_configs),
+    },
+    "rna_md_valid": {
+        "base_info": {
+            "mmcif_dir": "",
+            "bioassembly_dict_dir": os.path.join(
+                ATMOS_ROOT_DIR, "rna_md/rna_md_valid"
+            ),
+            "indices_fpath": os.path.join(
+                ATMOS_ROOT_DIR, "rna_md/rna_md_valid.csv"
+            ),
+            "pdb_list": "",
+            "max_n_token": GlobalConfigValue("test_max_n_token"),
+            "sort_by_n_token": True,
+            "group_by_pdb_id": True,
+        },
+        **deepcopy(default_rna_dynamics_test_configs),
+    },
+    "rna_md_test": {
+        "base_info": {
+            "mmcif_dir": "",
+            "bioassembly_dict_dir": os.path.join(
+                ATMOS_ROOT_DIR, "rna_md/rna_md_valid"
+            ),
+            "indices_fpath": os.path.join(
+                ATMOS_ROOT_DIR, "rna_md/rna_md_valid.csv"
+            ),
+            "pdb_list": "",
+            "max_n_token": GlobalConfigValue("test_max_n_token"),
+            "sort_by_n_token": True,
+            "group_by_pdb_id": True,
+        },
+        **deepcopy(default_rna_dynamics_test_configs),
+    },
     "msa": {
         "enable_prot_msa": True,
         "prot_seq_or_filename_to_msadir_jsons": ListValue(
@@ -523,9 +645,12 @@ data_configs = {
         ),
         "kalign_binary_path": "/usr/bin/kalign",  # apt-get install kalign
     },
-    "ccd_components_file": os.path.join(PROTENIX_ROOT_DIR, "common/components.v20240608.cif"),
-    "ccd_components_rdkit_mol_file": os.path.join(
-        PROTENIX_ROOT_DIR, "common/components.v20240608.cif.rdkit_mol.pkl"
+    "ccd_components_file": _resolve_ccd_file(
+        "common/components.v20240608.cif", "common/components.cif"
+    ),
+    "ccd_components_rdkit_mol_file": _resolve_ccd_file(
+        "common/components.v20240608.cif.rdkit_mol.pkl",
+        "common/components.cif.rdkit_mol.pkl",
     ),
     "obsolete_release_data_csv": os.path.join(
         PROTENIX_ROOT_DIR, "common/obsolete_release_date.csv"

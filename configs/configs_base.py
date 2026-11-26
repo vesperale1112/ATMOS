@@ -362,6 +362,7 @@ model_configs = {
             "dyna_pairformer_n_block": 4,
             "max_tempurtare": 470.0,
             "min_tempurtare": 260.0,
+            "default_temperature": 320.0,
             "prefix_distogram_min_bin": 2.3125,
             "prefix_distogram_max_bin": 21.6875,
             "prefix_distogram_no_bins": 64,

@@ -26,6 +26,7 @@ import torch.nn.functional as F
 from biotite.structure import AtomArrayStack
 from ml_collections.config_dict import ConfigDict
 
+from atmos.data.dataset.md_dataset import extract_cropped_atom_indices
 from protenix.data.msa.msa_featurizer import MSAFeaturizer
 from protenix.data.pipeline.dataset import (
     BaseSingleDataset,
@@ -81,18 +82,38 @@ class MDInferenceDataset(BaseSingleDataset):
             bioassembly_dict_fpath,
         ) = self._get_bioassembly_data(idx=idx)
 
-        # Trajectory pickles store frames in atom_array_stack or as an atom_array list.
-        trajectory = bioassembly_dict.get("atom_array_stack", bioassembly_dict.get("atom_array"))
-        if not isinstance(trajectory, (list, tuple, AtomArrayStack)) or len(trajectory) == 0:
-            raise ValueError(f"No trajectory frames in {bioassembly_dict_fpath}")
-        prefix_batch_atom_array_list = [trajectory]
-
         if self.shuffle_mols or self.shuffle_sym_ids or self.reassign_continuous_chain_ids or self.use_reference_chains_only:
             raise NotImplementedError
 
-        representative_atom_array = deepcopy(prefix_batch_atom_array_list[0][0])
-
-        bioassembly_dict["atom_array"] = representative_atom_array
+        use_coords_stack = "coords_stack" in bioassembly_dict
+        if use_coords_stack:
+            coords_stack = np.asarray(bioassembly_dict["coords_stack"], dtype=np.float32)
+            coord_mask_stack = bioassembly_dict.get("coord_mask_stack", None)
+            if coord_mask_stack is not None:
+                coord_mask_stack = np.asarray(coord_mask_stack, dtype=bool)
+            if coords_stack.ndim != 3 or coords_stack.shape[0] == 0:
+                raise ValueError(f"No trajectory frames in {bioassembly_dict_fpath}")
+            representative_atom_array = deepcopy(bioassembly_dict["atom_array"])
+            representative_atom_array.coord = coords_stack[0].copy()
+            if coord_mask_stack is not None:
+                representative_atom_array.set_annotation(
+                    "is_resolved", coord_mask_stack[0].copy()
+                )
+            representative_atom_array.set_annotation(
+                "orig_atom_idx",
+                np.arange(len(representative_atom_array), dtype=np.int64),
+            )
+            bioassembly_dict["atom_array"] = representative_atom_array
+        else:
+            # Trajectory pickles store frames in atom_array_stack or as an atom_array list.
+            trajectory = bioassembly_dict.get(
+                "atom_array_stack", bioassembly_dict.get("atom_array")
+            )
+            if not isinstance(trajectory, (list, tuple, AtomArrayStack)) or len(trajectory) == 0:
+                raise ValueError(f"No trajectory frames in {bioassembly_dict_fpath}")
+            prefix_batch_atom_array_list = [trajectory]
+            representative_atom_array = deepcopy(prefix_batch_atom_array_list[0][0])
+            bioassembly_dict["atom_array"] = representative_atom_array
 
         max_entity_mol_id = bioassembly_dict["atom_array"].entity_mol_id.max()
 
@@ -109,6 +130,15 @@ class MDInferenceDataset(BaseSingleDataset):
             **self.cropping_configs,
         )
 
+        if use_coords_stack:
+            cropped_atom_indices = extract_cropped_atom_indices(
+                representative_atom_array, cropped_atom_array
+            )
+            if "orig_atom_idx" in cropped_atom_array.get_annotation_categories():
+                cropped_atom_array.del_annotation("orig_atom_idx")
+            if "orig_atom_idx" in representative_atom_array.get_annotation_categories():
+                representative_atom_array.del_annotation("orig_atom_idx")
+
         feat, label, label_full = self.get_feature_and_label(
             idx=idx,
             token_array=cropped_token_array,
@@ -120,56 +150,67 @@ class MDInferenceDataset(BaseSingleDataset):
             max_entity_mol_id=max_entity_mol_id,
         )
 
-        cropped_ref_space_uid = cropped_atom_array.ref_space_uid
-        coordinate_list_batch = []
-        coordinate_mask_list_batch = []
-        for sampled_atom_array_list in prefix_batch_atom_array_list:
-            coordinate_list = []
-            coordinate_mask_list = []
-            for atom_array in sampled_atom_array_list:
-                cropped_frame = atom_array[
-                    np.isin(atom_array.ref_space_uid, cropped_ref_space_uid)
-                ]
-
-                coordinate = torch.tensor(cropped_frame.coord, dtype=torch.float32)
-                coordinate_mask = torch.tensor(
-                    np.any(cropped_frame.coord != 0, axis=-1),
-                    dtype=torch.float32,
-                ).contiguous()
-                coordinate_list.append(coordinate)
-                coordinate_mask_list.append(coordinate_mask)
-
-            coordinate_list_batch.append(coordinate_list)
-            coordinate_mask_list_batch.append(coordinate_mask_list)
-
-        sub_sequence_length_max = max(
-            len(coordinate_list) for coordinate_list in coordinate_list_batch
-        )
-        padding_mask_batch = []
-        for batch_i in range(len(coordinate_list_batch)):
-            coordinate_i = torch.stack(coordinate_list_batch[batch_i], dim=0)
-            coordinate_mask_i = torch.stack(coordinate_mask_list_batch[batch_i], dim=0)
-
-            need_pad_length = sub_sequence_length_max - coordinate_i.shape[0]
-            coordinate_i = F.pad(
-                coordinate_i, (0, 0, 0, 0, need_pad_length, 0), value=0.0
+        if use_coords_stack:
+            coords_sub = coords_stack[:, cropped_atom_indices]
+            if coord_mask_stack is not None:
+                masks_sub = coord_mask_stack[:, cropped_atom_indices].astype(np.float32)
+            else:
+                masks_sub = np.any(coords_sub != 0, axis=-1).astype(np.float32)
+            coordinate_batch = torch.from_numpy(coords_sub.copy()).unsqueeze(0)
+            coordinate_mask_batch = (
+                torch.from_numpy(masks_sub.copy()).contiguous().unsqueeze(0)
             )
-            coordinate_mask_i = F.pad(
-                coordinate_mask_i, (0, 0, need_pad_length, 0), value=0.0
+        else:
+            cropped_ref_space_uid = cropped_atom_array.ref_space_uid
+            coordinate_list_batch = []
+            coordinate_mask_list_batch = []
+            for sampled_atom_array_list in prefix_batch_atom_array_list:
+                coordinate_list = []
+                coordinate_mask_list = []
+                for atom_array in sampled_atom_array_list:
+                    cropped_frame = atom_array[
+                        np.isin(atom_array.ref_space_uid, cropped_ref_space_uid)
+                    ]
+
+                    coordinate = torch.tensor(cropped_frame.coord, dtype=torch.float32)
+                    coordinate_mask = torch.tensor(
+                        np.any(cropped_frame.coord != 0, axis=-1),
+                        dtype=torch.float32,
+                    ).contiguous()
+                    coordinate_list.append(coordinate)
+                    coordinate_mask_list.append(coordinate_mask)
+
+                coordinate_list_batch.append(coordinate_list)
+                coordinate_mask_list_batch.append(coordinate_mask_list)
+
+            sub_sequence_length_max = max(
+                len(coordinate_list) for coordinate_list in coordinate_list_batch
             )
+            padding_mask_batch = []
+            for batch_i in range(len(coordinate_list_batch)):
+                coordinate_i = torch.stack(coordinate_list_batch[batch_i], dim=0)
+                coordinate_mask_i = torch.stack(coordinate_mask_list_batch[batch_i], dim=0)
 
-            padding_mask_i = torch.ones(
-                (sub_sequence_length_max,), dtype=torch.float32
-            )
-            padding_mask_i[:need_pad_length] = 0.0
+                need_pad_length = sub_sequence_length_max - coordinate_i.shape[0]
+                coordinate_i = F.pad(
+                    coordinate_i, (0, 0, 0, 0, need_pad_length, 0), value=0.0
+                )
+                coordinate_mask_i = F.pad(
+                    coordinate_mask_i, (0, 0, need_pad_length, 0), value=0.0
+                )
 
-            coordinate_list_batch[batch_i] = coordinate_i
-            coordinate_mask_list_batch[batch_i] = coordinate_mask_i
-            padding_mask_batch.append(padding_mask_i)
+                padding_mask_i = torch.ones(
+                    (sub_sequence_length_max,), dtype=torch.float32
+                )
+                padding_mask_i[:need_pad_length] = 0.0
 
-        coordinate_batch = torch.stack(coordinate_list_batch, dim=0)
-        coordinate_mask_batch = torch.stack(coordinate_mask_list_batch, dim=0)
-        padding_mask_batch = torch.stack(padding_mask_batch, dim=0)
+                coordinate_list_batch[batch_i] = coordinate_i
+                coordinate_mask_list_batch[batch_i] = coordinate_mask_i
+                padding_mask_batch.append(padding_mask_i)
+
+            coordinate_batch = torch.stack(coordinate_list_batch, dim=0)
+            coordinate_mask_batch = torch.stack(coordinate_mask_list_batch, dim=0)
+            padding_mask_batch = torch.stack(padding_mask_batch, dim=0)
 
         feat["coordinate"] = coordinate_batch[:, :1]
         feat["coordinate_mask"] = coordinate_mask_batch[:, :1]

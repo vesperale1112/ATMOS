@@ -1,0 +1,53 @@
+#!/bin/bash
+#PBS -N atmos_rna_t5_train
+#PBS -l walltime=48:00:00
+#PBS -l select=1:ncpus=8:mpiprocs=1:ompthreads=4:ngpus=1:mem=128gb
+#PBS -j oe
+#PBS -k oed
+
+set -euo pipefail
+
+# VANDA 1x A40 (48 GB) GPU job: ATMOS 5-frame RNA MD fine-tuning from Protenix v1.0.0.
+# Override any variable via qsub -v VAR=VALUE,...
+ATMOS_REPO="${ATMOS_REPO:-${PBS_O_WORKDIR:-/nfs/home/svu/csiv212/projects/ATMOS}}"
+CONDA_INIT="${CONDA_INIT:-/home/svu/csiv212/opt/miniforge3/etc/profile.d/conda.sh}"
+if [[ ! -f "${CONDA_INIT}" && -f "/nfs/home/svu/csiv212/opt/miniforge3/etc/profile.d/conda.sh" ]]; then
+  CONDA_INIT="/nfs/home/svu/csiv212/opt/miniforge3/etc/profile.d/conda.sh"
+fi
+CONDA_ENV="${CONDA_ENV:-protenix}"
+
+export PROTENIX_ROOT_DIR="${PROTENIX_ROOT_DIR:-/nfs/home/svu/csiv212/projects/RNAConformer}"
+export ATMOS_ROOT_DIR="${ATMOS_ROOT_DIR:-/scratch/csiv212/atmos_rna}"
+export RNA_PREPROCESSED_DIR="${RNA_PREPROCESSED_DIR:-${ATMOS_ROOT_DIR}/rna_md}"
+export INIT_CHECKPOINT_PATH="${INIT_CHECKPOINT_PATH:-${PROTENIX_ROOT_DIR}/checkpoint/protenix_base_default_v1.0.0.pt}"
+export OUTPUT_ROOT_DIR="${OUTPUT_ROOT_DIR:-${ATMOS_ROOT_DIR}/runs/rna_t5}"
+export RUN_NAME="${RUN_NAME:-rna_t5_v100_${PBS_JOBID:-local}}"
+export GPUS_PER_NODE=1
+export DATA_NUM_DL_WORKERS="${DATA_NUM_DL_WORKERS:-4}"
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
+export OPENBLAS_NUM_THREADS=4
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+export LAYERNORM_TYPE=torch
+export TRIANGLE_ATTENTION="${TRIANGLE_ATTENTION:-triattention}"
+export TRIANGLE_MULTIPLICATIVE="${TRIANGLE_MULTIPLICATIVE:-cuequivariance}"
+
+RUNTIME_CACHE="${OUTPUT_ROOT_DIR}/runtime/${PBS_JOBID:-local}"
+mkdir -p "${RUNTIME_CACHE}"
+export TRITON_CACHE_DIR="${RUNTIME_CACHE}/triton"
+export TORCH_EXTENSIONS_DIR="${RUNTIME_CACHE}/extensions"
+export TORCHINDUCTOR_CACHE_DIR="${RUNTIME_CACHE}/inductor"
+export MPLCONFIGDIR="${RUNTIME_CACHE}/matplotlib"
+export CUEQ_TRITON_CACHE_DIR="${RUNTIME_CACHE}/cueq"
+export WANDB_DIR="${RUNTIME_CACHE}"
+
+if [[ -f "${CONDA_INIT}" ]]; then
+  source "${CONDA_INIT}"
+  conda activate "${CONDA_ENV}"
+fi
+
+echo "job=${PBS_JOBID:-local} host=$(hostname) start=$(date -Is)"
+python -c "import torch; print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available(), 'gpu:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none')"
+
+cd "${ATMOS_REPO}"
+bash "${ATMOS_REPO}/atmos/run_scripts/finetune_rna_t5.sh"
+echo "job=${PBS_JOBID:-local} end=$(date -Is)"

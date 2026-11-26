@@ -316,32 +316,68 @@ class AF3Trainer(object):
                     f"Given checkpoint path does not exist: [{checkpoint_path}]"
                 )
             self.print(
-                f"Loading from {checkpoint_path}, strict: {self.configs.load_strict}"
+                f"Loading from {checkpoint_path}, strict: {self.configs.load_strict}, "
+                f"load_params_only: {load_params_only}"
             )
             checkpoint = torch.load(
                 checkpoint_path, map_location=self.device, weights_only=False
             )
-            sample_key = list(checkpoint["model"].keys())[0]
-            if sample_key.startswith("module.") and not self.use_ddp:
-                # DDP checkpoint has module. prefix, remove it if not using DDP
-                checkpoint["model"] = {
-                    k[len("module.") :]: v for k, v in checkpoint["model"].items()
-                }
+            if isinstance(checkpoint, Mapping) and "model" in checkpoint:
+                raw_state_dict = checkpoint["model"]
+            elif isinstance(checkpoint, Mapping):
+                raw_state_dict = checkpoint
+            else:
+                raise TypeError(
+                    f"Unsupported checkpoint payload type: {type(checkpoint).__name__}"
+                )
 
-            self.model.load_state_dict(
-                state_dict=checkpoint["model"],
+            # Strip DDP module. prefix and load into self.raw_model so loading works
+            # identically for both single-GPU (use_ddp=False) and DDP (use_ddp=True).
+            state_dict = {
+                (k[len("module.") :] if k.startswith("module.") else k): v
+                for k, v in raw_state_dict.items()
+            }
+
+            load_result = self.raw_model.load_state_dict(
+                state_dict=state_dict,
                 strict=self.configs.load_strict,
             )
+            if load_result.missing_keys:
+                preview = ", ".join(load_result.missing_keys[:8])
+                suffix = (
+                    f" ... (+{len(load_result.missing_keys) - 8} more)"
+                    if len(load_result.missing_keys) > 8
+                    else ""
+                )
+                self.print(
+                    f"Checkpoint missing {len(load_result.missing_keys)} keys: "
+                    f"{preview}{suffix}"
+                )
+            if load_result.unexpected_keys:
+                preview = ", ".join(load_result.unexpected_keys[:8])
+                suffix = (
+                    f" ... (+{len(load_result.unexpected_keys) - 8} more)"
+                    if len(load_result.unexpected_keys) > 8
+                    else ""
+                )
+                self.print(
+                    f"Checkpoint had {len(load_result.unexpected_keys)} unexpected keys: "
+                    f"{preview}{suffix}"
+                )
             if not load_params_only:
-                if not skip_load_optimizer:
+                if not isinstance(checkpoint, Mapping):
+                    raise ValueError(
+                        "Cannot restore optimizer/step/scheduler from a raw state_dict checkpoint."
+                    )
+                if not skip_load_optimizer and "optimizer" in checkpoint:
                     self.print("Loading optimizer state")
                     self.optimizer.load_state_dict(checkpoint["optimizer"])
-                if not skip_load_step:
+                if not skip_load_step and "step" in checkpoint:
                     self.print("Loading checkpoint step")
                     self.step = checkpoint["step"] + 1
                     self.start_step = self.step
                     self.global_step = self.step * self.iters_to_accumulate
-                if not skip_load_scheduler:
+                if not skip_load_scheduler and checkpoint.get("scheduler") is not None:
                     self.print("Loading scheduler state")
                     self.lr_scheduler.load_state_dict(checkpoint["scheduler"])
                 elif load_step_for_scheduler:
@@ -359,7 +395,8 @@ class AF3Trainer(object):
                 self.configs.load_ema_checkpoint_path,
                 load_params_only=True,
             )
-            self.ema_wrapper.register()
+            if hasattr(self, "ema_wrapper"):
+                self.ema_wrapper.register()
 
         # Load standard model checkpoint if configured
         if self.configs.load_checkpoint_path:
@@ -371,6 +408,14 @@ class AF3Trainer(object):
                 skip_load_step=self.configs.skip_load_step,
                 load_step_for_scheduler=self.configs.load_step_for_scheduler,
             )
+            # If EMA is enabled and no separate EMA checkpoint was supplied, sync EMA
+            # shadow weights from the loaded checkpoint rather than random init.
+            if (
+                hasattr(self, "ema_wrapper")
+                and not self.configs.load_ema_checkpoint_path
+            ):
+                self.ema_wrapper.register()
+                self.print("Initialized EMA shadow weights from loaded checkpoint")
 
     def print(self, msg: str) -> None:
         """
@@ -638,6 +683,8 @@ class AF3Trainer(object):
         if DIST_WRAPPER.rank != 0:
             return
         eval_steps = self.configs.eval_interval * self.iters_to_accumulate
+        if eval_steps <= 0:
+            return
         if self.global_step % eval_steps == 0 or (not hasattr(self, "_ipbar")):
             # Start a new progress bar
             self._pbar = tqdm(

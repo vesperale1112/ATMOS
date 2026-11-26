@@ -1,0 +1,36 @@
+#!/bin/bash
+#PBS -N atmos_rna_prep
+#PBS -l walltime=04:00:00
+#PBS -l select=1:ncpus=16:mem=64gb
+#PBS -j oe
+#PBS -k oed
+
+set -euo pipefail
+
+# VANDA CPU job: fast single-topology RNA MD preprocessing for ATMOS.
+# Override any variable via qsub -v VAR=VALUE,...
+ATMOS_REPO="${ATMOS_REPO:-${PBS_O_WORKDIR:-/nfs/home/svu/csiv212/projects/ATMOS}}"
+CONDA_INIT="${CONDA_INIT:-/home/svu/csiv212/opt/miniforge3/etc/profile.d/conda.sh}"
+if [[ ! -f "${CONDA_INIT}" && -f "/nfs/home/svu/csiv212/opt/miniforge3/etc/profile.d/conda.sh" ]]; then
+  CONDA_INIT="/nfs/home/svu/csiv212/opt/miniforge3/etc/profile.d/conda.sh"
+fi
+CONDA_ENV="${CONDA_ENV:-protenix}"
+
+export PROTENIX_ROOT_DIR="${PROTENIX_ROOT_DIR:-/nfs/home/svu/csiv212/projects/RNAConformer}"
+export ATMOS_ROOT_DIR="${ATMOS_ROOT_DIR:-/scratch/csiv212/atmos_rna}"
+export RNA_TRAJ_DATA_DIR="${RNA_TRAJ_DATA_DIR:-/scratch/projects/CFP04/CFP04-CF-042/xiran/data/rna_trajectory}"
+export RNA_PREPROCESSED_DIR="${RNA_PREPROCESSED_DIR:-${ATMOS_ROOT_DIR}/rna_md}"
+export SPLIT_JSON="${SPLIT_JSON:-${ATMOS_REPO}/atmos/data/preprocessing/rna/splits/main_rna_split.json}"
+export MAX_WORKERS="${MAX_WORKERS:-16}"
+export OMP_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1
+
+if [[ -f "${CONDA_INIT}" ]]; then
+  source "${CONDA_INIT}"
+  conda activate "${CONDA_ENV}"
+fi
+
+echo "job=${PBS_JOBID:-local} host=$(hostname) start=$(date -Is)"
+cd "${ATMOS_REPO}"
+bash "${ATMOS_REPO}/atmos/run_scripts/prepare_rna_md.sh"
+echo "job=${PBS_JOBID:-local} end=$(date -Is)"

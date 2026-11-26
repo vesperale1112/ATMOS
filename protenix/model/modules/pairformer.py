@@ -1067,7 +1067,7 @@ class TemplateEmbedder(nn.Module):
         to_concat.append(pseudo_beta_mask_2d.unsqueeze(-1))
 
         aatype = input_feature_dict["template_aatype"][template_id]  # [N_token]
-        aatype = F.one_hot(aatype, num_classes=len(STD_RESIDUES_WITH_GAP))
+        aatype = F.one_hot(aatype.long(), num_classes=len(STD_RESIDUES_WITH_GAP))
         to_concat.append(expand_at_dim(aatype, dim=-3, n=z.shape[0]))
         to_concat.append(expand_at_dim(aatype, dim=-2, n=z.shape[0]))
 

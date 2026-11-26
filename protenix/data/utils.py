@@ -961,6 +961,7 @@ IntDataList = [
     "sym_id",
     "ref_space_uid",
     "template_restype",
+    "template_aatype",
     "atom_to_token_idx",
     "atom_to_tokatom_idx",
     "frame_atom_index",
