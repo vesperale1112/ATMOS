@@ -763,6 +763,27 @@ def _write_indices_csv(rows: Sequence[Mapping[str, Any]], csv_path: Path) -> Non
     os.replace(tmp_path, csv_path)
 
 
+def _resolve_trajectory_source(
+    rid: str, sources: Mapping[str, TrajectorySource]
+) -> Optional[TrajectorySource]:
+    """Resolve `rid` in `sources`, falling back to `<pdb>_1_<chain>_decoys` <-> `<pdb>_<chain>_decoys`."""
+    if rid in sources:
+        return sources[rid]
+    m_with = re.fullmatch(r"([A-Za-z0-9]{4})_1_(.+)_decoys", rid)
+    if m_with:
+        alt = f"{m_with.group(1)}_{m_with.group(2)}_decoys"
+        if alt in sources:
+            src = sources[alt]
+            return TrajectorySource(rna_id=rid, path=src.path, source_type=src.source_type)
+    m_without = re.fullmatch(r"([A-Za-z0-9]{4})_([A-Za-z0-9-]+)_decoys", rid)
+    if m_without and not m_without.group(2).isdigit():
+        alt = f"{m_without.group(1)}_1_{m_without.group(2)}_decoys"
+        if alt in sources:
+            src = sources[alt]
+            return TrajectorySource(rna_id=rid, path=src.path, source_type=src.source_type)
+    return None
+
+
 def _process_split(
     split_name: str,
     rna_ids: Sequence[str],
@@ -777,8 +798,14 @@ def _process_split(
     save_dir.mkdir(parents=True, exist_ok=True)
     tmp_root.mkdir(parents=True, exist_ok=True)
 
-    missing_ids = [rid for rid in rna_ids if rid not in sources]
-    available_sources = [sources[rid] for rid in rna_ids if rid in sources]
+    missing_ids: list[str] = []
+    available_sources: list[TrajectorySource] = []
+    for rid in rna_ids:
+        resolved = _resolve_trajectory_source(rid, sources)
+        if resolved is None:
+            missing_ids.append(rid)
+        else:
+            available_sources.append(resolved)
 
     all_indices: list[dict[str, Any]] = []
     succeeded: list[dict[str, Any]] = []

@@ -13,12 +13,13 @@ while (( $# > 0 )); do
       echo "Preprocesses RNA MD trajectories into ATMOS rna_md_train / rna_md_valid datasets."
       echo "Environment overrides:"
       echo "  PYTHON_BIN           Python executable (default: python)"
-      echo "  PROTENIX_ROOT_DIR    Protenix common assets dir (default: <repo>/af3-dev)"
-      echo "  ATMOS_ROOT_DIR       ATMOS dataset root dir (default: <repo>/atmos_oss)"
+      echo "  COMPETITOR_ROOT      Shared competitor workspace (default: /scratch/csiv212/competitor)"
+      echo "  PROTENIX_ROOT_DIR    Protenix common assets dir (default: \${COMPETITOR_ROOT})"
+      echo "  ATMOS_ROOT_DIR       ATMOS output root dir (default: \${COMPETITOR_ROOT}/outputs/atmos)"
       echo "  RNA_TRAJ_DATA_DIR    Raw RNA trajectory dir with .zip and/or unzipped dirs"
       echo "  RNA_PREPROCESSED_DIR Output dir (default: \${ATMOS_ROOT_DIR}/rna_md)"
       echo "  SPLIT_JSON           Split JSON (default: vendored main_rna_split.json)"
-      echo "  MAX_WORKERS          Parallel worker count (default: 8)"
+      echo "  MAX_WORKERS          Parallel worker count (default: 16)"
       exit 0 ;;
     --) shift; EXTRA_ARGS+=("$@"); break ;;
     *) EXTRA_ARGS+=("$1") ;;
@@ -30,14 +31,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_DIR}"
 export PYTHONPATH="${REPO_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
-export ATMOS_ROOT_DIR="${ATMOS_ROOT_DIR:-${REPO_DIR}/atmos_oss}"
-export PROTENIX_ROOT_DIR="${PROTENIX_ROOT_DIR:-${REPO_DIR}/af3-dev}"
+export COMPETITOR_ROOT="${COMPETITOR_ROOT:-/scratch/csiv212/competitor}"
+export ATMOS_ROOT_DIR="${ATMOS_ROOT_DIR:-${COMPETITOR_ROOT}/outputs/atmos}"
+export PROTENIX_ROOT_DIR="${PROTENIX_ROOT_DIR:-${COMPETITOR_ROOT}}"
 
 PYTHON_BIN="${PYTHON_BIN:-python}"
-RNA_TRAJ_DATA_DIR="${RNA_TRAJ_DATA_DIR:-${REPO_DIR}/../rna_trajectory}"
+RNA_TRAJ_DATA_DIR="${RNA_TRAJ_DATA_DIR:-/scratch/projects/CFP04/CFP04-CF-042/zyh/rnaconformers/data/RNA_monomers_decoys}"
 RNA_PREPROCESSED_DIR="${RNA_PREPROCESSED_DIR:-${ATMOS_ROOT_DIR}/rna_md}"
 SPLIT_JSON="${SPLIT_JSON:-${REPO_DIR}/atmos/data/preprocessing/rna/splits/main_rna_split.json}"
-MAX_WORKERS="${MAX_WORKERS:-8}"
+MAX_WORKERS="${MAX_WORKERS:-16}"
 
 command=(
   "${PYTHON_BIN}" -u "${REPO_DIR}/atmos/data/preprocessing/rna/prepare_rna_md.py"

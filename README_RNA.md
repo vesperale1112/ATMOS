@@ -31,9 +31,9 @@ in compact arrays (`coords_stack`, `coord_mask_stack`, `frame_times_ps`) inside
 `<rna_id.lower()>.pkl.gz`.
 
 ```bash
-PROTENIX_ROOT_DIR=/path/to/protenix_assets \
-RNA_TRAJ_DATA_DIR=/path/to/rna_trajectory \
-RNA_PREPROCESSED_DIR=/path/to/atmos_rna/rna_md \
+PROTENIX_ROOT_DIR=/scratch/csiv212/competitor \
+RNA_TRAJ_DATA_DIR=/scratch/projects/CFP04/CFP04-CF-042/zyh/rnaconformers/data/RNA_monomers_decoys \
+RNA_PREPROCESSED_DIR=/scratch/csiv212/competitor/outputs/atmos/rna_md \
 MAX_WORKERS=16 \
 bash atmos/run_scripts/prepare_rna_md.sh
 ```
@@ -59,10 +59,10 @@ bash atmos/run_scripts/finetune_rna_t5.sh --dry-run
 Launch training:
 
 ```bash
-PROTENIX_ROOT_DIR=/path/to/protenix_assets \
-INIT_CHECKPOINT_PATH=/path/to/protenix_base_default_v1.0.0.pt \
-RNA_PREPROCESSED_DIR=/path/to/atmos_rna/rna_md \
-OUTPUT_ROOT_DIR=/path/to/atmos_rna/runs/rna_t5 \
+PROTENIX_ROOT_DIR=/scratch/csiv212/competitor \
+INIT_CHECKPOINT_PATH=/scratch/csiv212/competitor/protenix_base_default_v1.0.0.pt \
+RNA_PREPROCESSED_DIR=/scratch/csiv212/competitor/outputs/atmos/rna_md \
+OUTPUT_ROOT_DIR=/scratch/csiv212/competitor/outputs/atmos/runs/rna_t5 \
 bash atmos/run_scripts/finetune_rna_t5.sh
 ```
 
@@ -81,12 +81,12 @@ and computes heavy-atom geometry diagnostics (`bond_mae_vs_f0`, `o3p_max_dev_vs_
 clashes `< 1.5 Å` per 1,000 heavy atoms).
 
 ```bash
-CHECKPOINT_PATH=/path/to/run/checkpoints/30000_ema_0.999.pt \
-CONFIG_PATH=/path/to/run/config.yaml \
-RNA_PREPROCESSED_DIR=/path/to/atmos_rna/rna_md \
-RNA_TRAJ_DATA_DIR=/path/to/rna_trajectory \
-OUTPUT_DIR=/path/to/eval_out \
-USALIGN_BIN=/path/to/USalign \
+CHECKPOINT_PATH=/scratch/csiv212/competitor/outputs/atmos/runs/rna_t5/<run_dir>/checkpoints/30000_ema_0.999.pt \
+CONFIG_PATH=/scratch/csiv212/competitor/outputs/atmos/runs/rna_t5/<run_dir>/config.yaml \
+RNA_PREPROCESSED_DIR=/scratch/csiv212/competitor/outputs/atmos/rna_md \
+RNA_TRAJ_DATA_DIR=/scratch/projects/CFP04/CFP04-CF-042/zyh/rnaconformers/data/RNA_monomers_decoys \
+OUTPUT_DIR=/scratch/csiv212/competitor/outputs/atmos/eval/rna_t5_formal_31 \
+USALIGN_BIN=/scratch/csiv212/competitor/USalign \
 bash atmos/run_scripts/evaluate_rna_t5.sh
 ```
 
@@ -96,12 +96,20 @@ Outputs in `${OUTPUT_DIR}`:
 - `summary.json` — RNA-balanced metrics for All (31 RNAs), `>=50 nt` (20 RNAs), `<50 nt` (11 RNAs), per-offset (`+100/+200/+300/+400 ps`), and 95% RNA bootstrap CIs
 - `evaluation_report.md` — formatted summary tables
 
-## 4. VANDA PBS Submission
+## 4. VANDA PBS Submission (`/scratch/csiv212/competitor`)
+
+All PBS scripts default to `#PBS -P CFP04-CF-042`, `miniforge3` (`protenix` env),
+`PROTENIX_ROOT_DIR=/scratch/csiv212/competitor`, `INIT_CHECKPOINT_PATH=/scratch/csiv212/competitor/protenix_base_default_v1.0.0.pt`,
+`USALIGN_BIN=/scratch/csiv212/competitor/USalign`, and outputs under `/scratch/csiv212/competitor/outputs/atmos/`:
 
 ```bash
+cd /scratch/csiv212/competitor/ATMOS
+# CPU preprocessing (0 GPU hours, uses personal CPU quota)
 qsub atmos/run_scripts/vanda_prepare_rna_md.pbs
+# 1x A40 fine-tuning (48h walltime)
 qsub atmos/run_scripts/vanda_train_rna_t5.pbs
-qsub -v CHECKPOINT_PATH=/path/to/30000_ema_0.999.pt,CONFIG_PATH=/path/to/config.yaml \
+# 1x A40 31-RNA evaluation (12h walltime)
+qsub -v CHECKPOINT_PATH=/scratch/csiv212/competitor/outputs/atmos/runs/rna_t5/<run_dir>/checkpoints/30000_ema_0.999.pt,CONFIG_PATH=/scratch/csiv212/competitor/outputs/atmos/runs/rna_t5/<run_dir>/config.yaml \
   atmos/run_scripts/vanda_eval_rna_t5.pbs
 ```
 

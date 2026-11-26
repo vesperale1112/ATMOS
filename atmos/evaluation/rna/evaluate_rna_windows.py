@@ -76,6 +76,7 @@ def resolve_usalign_binary(usalign_bin: Optional[str] = None) -> Path:
     which_bin = shutil.which("USalign") or shutil.which("usalign")
     if which_bin:
         candidates.append(which_bin)
+    candidates.append("/scratch/csiv212/competitor/USalign")
 
     for candidate in candidates:
         path = Path(candidate)

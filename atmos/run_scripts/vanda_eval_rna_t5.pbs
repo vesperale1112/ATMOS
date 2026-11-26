@@ -1,32 +1,35 @@
 #!/bin/bash
+#PBS -P CFP04-CF-042
 #PBS -N atmos_rna_t5_eval
 #PBS -l walltime=12:00:00
-#PBS -l select=1:ncpus=8:mpiprocs=1:ompthreads=4:ngpus=1:mem=128gb
+#PBS -l select=1:ncpus=36:mpiprocs=1:ompthreads=36:ngpus=1:mem=240gb
 #PBS -j oe
 #PBS -k oed
+#PBS -o /scratch/csiv212/competitor/outputs/
 
 set -euo pipefail
 
 # VANDA 1x A40 (48 GB) GPU job: exact 5-frame RNA window evaluation (31 val RNAs / 155 windows).
-# Submit with: qsub -v CHECKPOINT_PATH=/path/to/30000_ema_0.999.pt,CONFIG_PATH=/path/to/config.yaml vanda_eval_rna_t5.pbs
+# Submit with: qsub -v CHECKPOINT_PATH=/path/to/30000_ema_0.999.pt,CONFIG_PATH=/path/to/config.yaml atmos/run_scripts/vanda_eval_rna_t5.pbs
 : "${CHECKPOINT_PATH:?Set CHECKPOINT_PATH to a trained ATMOS checkpoint (.pt)}"
 
-ATMOS_REPO="${ATMOS_REPO:-${PBS_O_WORKDIR:-/nfs/home/svu/csiv212/projects/ATMOS}}"
+export COMPETITOR_ROOT="${COMPETITOR_ROOT:-/scratch/csiv212/competitor}"
+ATMOS_REPO="${ATMOS_REPO:-${COMPETITOR_ROOT}/ATMOS}"
 CONDA_INIT="${CONDA_INIT:-/home/svu/csiv212/opt/miniforge3/etc/profile.d/conda.sh}"
 if [[ ! -f "${CONDA_INIT}" && -f "/nfs/home/svu/csiv212/opt/miniforge3/etc/profile.d/conda.sh" ]]; then
   CONDA_INIT="/nfs/home/svu/csiv212/opt/miniforge3/etc/profile.d/conda.sh"
 fi
 CONDA_ENV="${CONDA_ENV:-protenix}"
 
-export PROTENIX_ROOT_DIR="${PROTENIX_ROOT_DIR:-/nfs/home/svu/csiv212/projects/RNAConformer}"
-export ATMOS_ROOT_DIR="${ATMOS_ROOT_DIR:-/scratch/csiv212/atmos_rna}"
+export PROTENIX_ROOT_DIR="${PROTENIX_ROOT_DIR:-${COMPETITOR_ROOT}}"
+export ATMOS_ROOT_DIR="${ATMOS_ROOT_DIR:-${COMPETITOR_ROOT}/outputs/atmos}"
 export RNA_PREPROCESSED_DIR="${RNA_PREPROCESSED_DIR:-${ATMOS_ROOT_DIR}/rna_md}"
-export RNA_TRAJ_DATA_DIR="${RNA_TRAJ_DATA_DIR:-/scratch/projects/CFP04/CFP04-CF-042/xiran/data/rna_trajectory}"
+export RNA_TRAJ_DATA_DIR="${RNA_TRAJ_DATA_DIR:-/scratch/projects/CFP04/CFP04-CF-042/zyh/rnaconformers/data/RNA_monomers_decoys}"
 export WINDOWS_CSV="${WINDOWS_CSV:-${ATMOS_REPO}/atmos/data/preprocessing/rna/splits/formal_windows_31.csv}"
 export OUTPUT_DIR="${OUTPUT_DIR:-${ATMOS_ROOT_DIR}/eval/rna_t5_${PBS_JOBID:-local}}"
 export CHECKPOINT_PATH
 export CONFIG_PATH="${CONFIG_PATH:-}"
-export USALIGN_BIN="${USALIGN_BIN:-/nfs/home/svu/csiv212/projects/USalign}"
+export USALIGN_BIN="${USALIGN_BIN:-${COMPETITOR_ROOT}/USalign}"
 export N_SAMPLES="${N_SAMPLES:-8}"
 export N_STEP="${N_STEP:-50}"
 export NOISE_SCALE_LAMBDA="${NOISE_SCALE_LAMBDA:-1.5}"
@@ -36,11 +39,12 @@ export OMP_NUM_THREADS="${OMP_NUM_THREADS:-4}"
 export OPENBLAS_NUM_THREADS=4
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export LAYERNORM_TYPE=torch
+export WANDB_MODE="${WANDB_MODE:-disabled}"
 export TRIANGLE_ATTENTION="${TRIANGLE_ATTENTION:-triattention}"
 export TRIANGLE_MULTIPLICATIVE="${TRIANGLE_MULTIPLICATIVE:-cuequivariance}"
 
 RUNTIME_CACHE="${OUTPUT_DIR}/runtime/${PBS_JOBID:-local}"
-mkdir -p "${RUNTIME_CACHE}"
+mkdir -p "${RUNTIME_CACHE}" "${OUTPUT_DIR}"
 export TRITON_CACHE_DIR="${RUNTIME_CACHE}/triton"
 export TORCH_EXTENSIONS_DIR="${RUNTIME_CACHE}/extensions"
 export TORCHINDUCTOR_CACHE_DIR="${RUNTIME_CACHE}/inductor"
@@ -56,5 +60,5 @@ echo "job=${PBS_JOBID:-local} host=$(hostname) start=$(date -Is)"
 python -c "import torch; print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available(), 'gpu:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none')"
 
 cd "${ATMOS_REPO}"
-bash "${ATMOS_REPO}/atmos/run_scripts/evaluate_rna_t5.sh"
+bash "${ATMOS_REPO}/atmos/run_scripts/evaluate_rna_t5.sh" -- --num_usalign_workers "${NUM_USALIGN_WORKERS:-8}"
 echo "job=${PBS_JOBID:-local} end=$(date -Is)"
