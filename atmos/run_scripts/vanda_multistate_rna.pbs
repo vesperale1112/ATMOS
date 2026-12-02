@@ -1,0 +1,125 @@
+#!/bin/bash
+#PBS -N atmos_multistate
+#PBS -l walltime=12:00:00
+#PBS -l select=1:ncpus=16:mpiprocs=1:ompthreads=8:ngpus=1:mem=180gb
+#PBS -j oe
+#PBS -k oed
+#PBS -o /scratch/csiv212/competitor/outputs/
+
+set -euo pipefail
+
+# VANDA 1x GPU job: 38-group RNA multi-state benchmark sampling for ATMOS.
+# All parameters can be overridden via qsub -v KEY=VALUE,...
+
+export COMPETITOR_ROOT="${COMPETITOR_ROOT:-/scratch/csiv212/competitor}"
+ATMOS_REPO="${ATMOS_REPO:-${COMPETITOR_ROOT}/ATMOS}"
+CONDA_INIT="${CONDA_INIT:-/home/svu/csiv212/opt/miniforge3/etc/profile.d/conda.sh}"
+if [[ ! -f "${CONDA_INIT}" && -f "/nfs/home/svu/csiv212/opt/miniforge3/etc/profile.d/conda.sh" ]]; then
+  CONDA_INIT="/nfs/home/svu/csiv212/opt/miniforge3/etc/profile.d/conda.sh"
+fi
+CONDA_ENV="${CONDA_ENV:-protenix}"
+
+export PROTENIX_ROOT_DIR="${PROTENIX_ROOT_DIR:-${COMPETITOR_ROOT}}"
+DEFAULT_RUN="${COMPETITOR_ROOT}/outputs/atmos/runs/rna_t5/rna_t5_v100_1635833.stdct-mgmt-02_20261127_115402"
+export CHECKPOINT_PATH="${CHECKPOINT_PATH:-${DEFAULT_RUN}/checkpoints/9999_ema_0.999.pt}"
+export CONFIG_PATH="${CONFIG_PATH:-${DEFAULT_RUN}/config.yaml}"
+export DATASET_ROOT="${DATASET_ROOT:-/scratch/csiv212/rnaconformers/rna_multi_state_dataset_20261104}"
+export OUTPUT_DIR="${OUTPUT_DIR:-${COMPETITOR_ROOT}/outputs/atmos/eval/multi_state_20261104_${PBS_JOBID:-local}}"
+
+# Auto-resolve frozen 38-group manifest.json unless explicitly provided.
+if [[ -z "${MANIFEST_PATH:-}" ]]; then
+  for candidate in \
+    "${COMPETITOR_ROOT}/outputs/rnaconformer/eval/multi_state_20261104/manifest.json" \
+    "/nfs/home/svu/csiv212/projects/RNAConformer/output/rna_multi_state_20261104/submission.74MOvy/manifest.json" \
+    "/home/svu/csiv212/projects/RNAConformer/output/rna_multi_state_20261104/submission.74MOvy/manifest.json"; do
+    if [[ -f "${candidate}" ]]; then
+      MANIFEST_PATH="${candidate}"
+      break
+    fi
+  done
+fi
+export MANIFEST_PATH="${MANIFEST_PATH:-}"
+
+export N_STEP="${N_STEP:-50}"
+export SMOKE_N_STEP="${SMOKE_N_STEP:-20}"
+export NOISE_SCALE_LAMBDA="${NOISE_SCALE_LAMBDA:-1.5}"
+export STEP_SCALE_ETA="${STEP_SCALE_ETA:-1.5}"
+export SEED="${SEED:-2026}"
+export SKIP_SMOKE="${SKIP_SMOKE:-0}"
+export OVERWRITE="${OVERWRITE:-0}"
+
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-8}"
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-4}"
+export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
+export LAYERNORM_TYPE="torch"
+export WANDB_MODE="${WANDB_MODE:-disabled}"
+export TRIANGLE_ATTENTION="${TRIANGLE_ATTENTION:-triattention}"
+export TRIANGLE_MULTIPLICATIVE="${TRIANGLE_MULTIPLICATIVE:-cuequivariance}"
+export PYTHONPATH="${ATMOS_REPO}${PYTHONPATH:+:${PYTHONPATH}}"
+
+RUNTIME_CACHE="${OUTPUT_DIR}/runtime"
+mkdir -p "${RUNTIME_CACHE}" "${OUTPUT_DIR}"
+export TRITON_CACHE_DIR="${RUNTIME_CACHE}/triton"
+export TORCH_EXTENSIONS_DIR="${RUNTIME_CACHE}/extensions"
+export TORCHINDUCTOR_CACHE_DIR="${RUNTIME_CACHE}/inductor"
+export MPLCONFIGDIR="${RUNTIME_CACHE}/matplotlib"
+export CUEQ_TRITON_CACHE_DIR="${RUNTIME_CACHE}/cueq"
+
+if [[ -f "${CONDA_INIT}" ]]; then
+  source "${CONDA_INIT}"
+  conda activate "${CONDA_ENV}"
+fi
+
+echo "job=${PBS_JOBID:-local} host=$(hostname) start=$(date -Is)"
+echo "checkpoint=${CHECKPOINT_PATH}"
+echo "config=${CONFIG_PATH}"
+echo "manifest=${MANIFEST_PATH}"
+echo "dataset_root=${DATASET_ROOT}"
+echo "output_dir=${OUTPUT_DIR}"
+echo "n_step=${N_STEP} smoke_n_step=${SMOKE_N_STEP} seed=${SEED} skip_smoke=${SKIP_SMOKE}"
+
+if [[ ! -s "${CHECKPOINT_PATH}" ]]; then
+  echo "ERROR: Missing CHECKPOINT_PATH: ${CHECKPOINT_PATH}" >&2
+  exit 1
+fi
+if [[ -z "${MANIFEST_PATH}" || ! -s "${MANIFEST_PATH}" ]]; then
+  echo "ERROR: Missing MANIFEST_PATH (auto-search failed). Pass -v MANIFEST_PATH=/path/to/manifest.json" >&2
+  exit 1
+fi
+
+python -c "import torch; print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available(), 'gpu:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none')"
+
+cd "${ATMOS_REPO}"
+
+CMD=(
+  python -u "${ATMOS_REPO}/atmos/evaluation/rna/sample_rna_multistate.py"
+  --checkpoint "${CHECKPOINT_PATH}"
+  --manifest "${MANIFEST_PATH}"
+  --output_dir "${OUTPUT_DIR}"
+  --n_step "${N_STEP}"
+  --smoke_n_step "${SMOKE_N_STEP}"
+  --noise_scale_lambda "${NOISE_SCALE_LAMBDA}"
+  --step_scale_eta "${STEP_SCALE_ETA}"
+  --n_cycle 4
+  --default_temperature 300.0
+  --dtype bf16
+  --seed "${SEED}"
+  --triangle_attention "${TRIANGLE_ATTENTION}"
+  --triangle_multiplicative "${TRIANGLE_MULTIPLICATIVE}"
+)
+
+if [[ -n "${CONFIG_PATH}" && -s "${CONFIG_PATH}" ]]; then
+  CMD+=(--config "${CONFIG_PATH}")
+fi
+if [[ -n "${DATASET_ROOT}" && -d "${DATASET_ROOT}" ]]; then
+  CMD+=(--dataset_root "${DATASET_ROOT}")
+fi
+if [[ "${SKIP_SMOKE}" == "1" || "${SKIP_SMOKE}" == "true" ]]; then
+  CMD+=(--skip_smoke)
+fi
+if [[ "${OVERWRITE}" == "1" || "${OVERWRITE}" == "true" ]]; then
+  CMD+=(--overwrite)
+fi
+
+"${CMD[@]}"
+echo "job=${PBS_JOBID:-local} end=$(date -Is)"
