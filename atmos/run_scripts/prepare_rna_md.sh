@@ -16,7 +16,7 @@ while (( $# > 0 )); do
       echo "  COMPETITOR_ROOT      Shared competitor workspace (default: /scratch/csiv212/competitor)"
       echo "  PROTENIX_ROOT_DIR    Protenix common assets dir (default: \${COMPETITOR_ROOT})"
       echo "  ATMOS_ROOT_DIR       ATMOS output root dir (default: \${COMPETITOR_ROOT}/outputs/atmos)"
-      echo "  RNA_TRAJ_DATA_DIR    Raw RNA trajectory dir with .zip and/or unzipped dirs"
+      echo "  RNA_TRAJ_DATA_DIR    Raw RNA trajectory dir (default: \${ATMOS_ROOT_DIR}/repaired_raw_1635832.stdct-mgmt-02)"
       echo "  RNA_PREPROCESSED_DIR Output dir (default: \${ATMOS_ROOT_DIR}/rna_md)"
       echo "  SPLIT_JSON           Split JSON (default: vendored main_rna_split.json)"
       echo "  MAX_WORKERS          Parallel worker count (default: 16)"
@@ -36,7 +36,8 @@ export ATMOS_ROOT_DIR="${ATMOS_ROOT_DIR:-${COMPETITOR_ROOT}/outputs/atmos}"
 export PROTENIX_ROOT_DIR="${PROTENIX_ROOT_DIR:-${COMPETITOR_ROOT}}"
 
 PYTHON_BIN="${PYTHON_BIN:-python}"
-RNA_TRAJ_DATA_DIR="${RNA_TRAJ_DATA_DIR:-/scratch/projects/CFP04/CFP04-CF-042/zyh/rnaconformers/data/RNA_monomers_decoys}"
+# Staged archives used to prepare the train and validation splits for run 1635833.
+RNA_TRAJ_DATA_DIR="${RNA_TRAJ_DATA_DIR:-${ATMOS_ROOT_DIR}/repaired_raw_1635832.stdct-mgmt-02}"
 RNA_PREPROCESSED_DIR="${RNA_PREPROCESSED_DIR:-${ATMOS_ROOT_DIR}/rna_md}"
 SPLIT_JSON="${SPLIT_JSON:-${REPO_DIR}/atmos/data/preprocessing/rna/splits/main_rna_split.json}"
 MAX_WORKERS="${MAX_WORKERS:-16}"

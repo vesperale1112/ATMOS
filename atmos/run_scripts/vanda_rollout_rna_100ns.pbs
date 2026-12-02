@@ -23,7 +23,7 @@ export PROTENIX_ROOT_DIR="${PROTENIX_ROOT_DIR:-${COMPETITOR_ROOT}}"
 DEFAULT_RUN="${COMPETITOR_ROOT}/outputs/atmos/runs/rna_t5/rna_t5_v100_1635833.stdct-mgmt-02_20261127_115402"
 export CHECKPOINT_PATH="${CHECKPOINT_PATH:-${DEFAULT_RUN}/checkpoints/9999_ema_0.999.pt}"
 export CONFIG_PATH="${CONFIG_PATH:-${DEFAULT_RUN}/config.yaml}"
-export RNA_PREPROCESSED_DIR="${RNA_PREPROCESSED_DIR:-${COMPETITOR_ROOT}/outputs/atmos/rna_md}"
+export RNA_PREPROCESSED_DIR="${RNA_PREPROCESSED_DIR:-${COMPETITOR_ROOT}/outputs/atmos/rna_md/rna_md_valid}"
 export OUTPUT_DIR="${OUTPUT_DIR:-${COMPETITOR_ROOT}/outputs/atmos/eval/long_traj_100ns_${PBS_JOBID:-local}}"
 
 export N_TRAJECTORIES="${N_TRAJECTORIES:-3}"

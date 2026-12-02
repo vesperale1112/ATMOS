@@ -18,7 +18,7 @@ while (( $# > 0 )); do
       echo "  PROTENIX_ROOT_DIR       Protenix common assets root (default: \${COMPETITOR_ROOT})"
       echo "  ATMOS_ROOT_DIR          ATMOS output root (default: \${COMPETITOR_ROOT}/outputs/atmos)"
       echo "  RNA_TRAJ_DATA_DIR       Raw RNA trajectory root (informational/optional)"
-      echo "  RNA_PREPROCESSED_DIR    Preprocessed RNA dir (default: \${ATMOS_ROOT_DIR}/rna_md)"
+      echo "  RNA_PREPROCESSED_DIR    Parent of rna_md_train/, rna_md_valid/, and their CSVs (default: \${ATMOS_ROOT_DIR}/rna_md)"
       echo "  INIT_CHECKPOINT_PATH    Protenix init checkpoint (default: \${COMPETITOR_ROOT}/protenix_base_default_v1.0.0.pt)"
       echo "  MODEL_NAME              Model type (default: protenix_base_default_v1.0.0)"
       echo "  OUTPUT_ROOT_DIR         Output directory root (default: \${ATMOS_ROOT_DIR}/runs/rna_t5)"
